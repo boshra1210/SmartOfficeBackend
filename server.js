@@ -11,6 +11,9 @@ const employees = require('./routes/employees');
 const activities = require('./routes/activities');
 const telemetry = require('./routes/telemetry');
 const system = require('./routes/system');
+const auth = require('./routes/auth');
+const { ensureAdminAccount } = require('./routes/auth');
+const iot = require('./routes/iot');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -31,6 +34,8 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+app.use('/api/auth', auth);
+app.use('/api/iot', iot);
 app.use('/api/offices', offices);
 app.use('/api/employees', employees);
 app.use('/api/activities', activities);
@@ -40,7 +45,12 @@ app.use('/api', system);
 app.use(notFound);
 app.use(errorHandler);
 
-connectDB().then(() => {
+connectDB().then(async () => {
+  try {
+    await ensureAdminAccount();
+  } catch (err) {
+    console.error('[auth] Failed to ensure default admin:', err.message);
+  }
   app.listen(PORT, () => {
     console.log(`[api] Smart Office API listening on http://localhost:${PORT}/api`);
   });

@@ -3,6 +3,7 @@ const Office = require('../models/Office');
 const Employee = require('../models/Employee');
 const Activity = require('../models/Activity');
 const Telemetry = require('../models/Telemetry');
+const Device = require('../models/Device');
 const { findOffice, logActivity } = require('./helpers');
 const seedDatabase = require('../scripts/seed');
 
@@ -50,15 +51,25 @@ router.get('/dashboard', async (_req, res, next) => {
 router.post('/lighting/master', async (req, res, next) => {
   try {
     const on = Boolean(req.body.on);
-    const result = await Office.updateMany({}, { $set: { lightOn: on, powerWatts: 0 } });
+    const result = await Office.updateMany({}, { $set: { lightOn: on, powerWatts: on ? 160 : 0, status: on ? 'Normal' : 'Standby' } });
+
+    // Queue LED commands for all known devices so physical ESP32s follow the dashboard.
+    const devices = await Device.find({});
+    for (const device of devices) {
+      device.commands.push({ action: 'LED', color: 'green', state: on, createdAt: new Date(), deliveredAt: null });
+      if (!on) device.commands.push({ action: 'LED', color: 'blue', state: false, createdAt: new Date(), deliveredAt: null });
+      if (device.commands.length > 50) device.commands = device.commands.slice(-50);
+      await device.save();
+    }
+
     await logActivity({
       type: 'RELAY',
       description: on ? 'Master command: ALL lights ON' : 'Global lighting shutdown verified',
-      detail: `MQTT broadcast acknowledged by ${result.modifiedCount} nodes`,
+      detail: `Applied to ${result.modifiedCount} offices, queued for ${devices.length} device(s)`,
       location: 'Zone A / B',
       severity: on ? 'NORMAL' : 'WARNING',
     });
-    res.json({ success: true, modified: result.modifiedCount });
+    res.json({ success: true, modified: result.modifiedCount, devices: devices.length });
   } catch (err) { next(err); }
 });
 

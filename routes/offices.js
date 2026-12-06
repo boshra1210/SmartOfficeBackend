@@ -1,6 +1,7 @@
 const express = require('express');
 const Office = require('../models/Office');
 const { findOffice, logActivity } = require('./helpers');
+const { queueOfficeLedCommand } = require('./iot');
 
 const router = express.Router();
 
@@ -80,7 +81,7 @@ router.patch('/:id', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// POST /api/offices/:id/relay  { on: true, dimmer: 80 }
+// POST /api/offices/:id/relay  { on: true, dimmer: 80, color: "green" }
 router.post('/:id/relay', async (req, res, next) => {
   try {
     const office = await findOffice(req.params.id);
@@ -90,20 +91,24 @@ router.post('/:id/relay', async (req, res, next) => {
     office.lightOn = on;
     if (req.body.dimmer !== undefined) office.dimmer = Number(req.body.dimmer);
     office.powerWatts = on ? (req.body.powerWatts ?? (office.powerWatts || 160)) : 0;
-    office.status = on ? office.status : 'Standby';
+    office.status = on ? (office.status === 'Standby' ? 'Normal' : office.status) : 'Standby';
     office.lastSeen = new Date();
     await office.save();
+
+    // Queue a command for the physical ESP32 device mapped to this office.
+    const color = String(req.body.color || 'green').toLowerCase();
+    const queued = await queueOfficeLedCommand(office.officeId, color, on);
 
     await logActivity({
       type: 'RELAY',
       description: `Light ${on ? 'switched ON' : 'switched OFF'} by Admin`,
-      detail: `MQTT topic office/${office.officeId}/light/set confirmed`,
+      detail: queued > 0 ? `Command queued for ${queued} device(s) (LED ${color})` : `No device mapped to office ${office.officeId}; state saved`,
       location: office.name,
       officeId: office.officeId,
       node: office.node,
     });
 
-    res.json({ success: true, data: office });
+    res.json({ success: true, data: office, queued });
   } catch (err) { next(err); }
 });
 
