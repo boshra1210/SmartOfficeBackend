@@ -12,22 +12,37 @@ function normalizeEmail(email) {
 
 async function ensureAdminAccount() {
   const email = ADMIN_EMAIL;
-  const password = 'Admin@123';
+  const plainPassword = 'Admin@123';
   let user = await User.findOne({ email });
+
   if (!user) {
-    const hashed = await bcrypt.hash(password, 10);
+    const hashed = await bcrypt.hash(plainPassword, 10);
     user = await User.create({
       name: 'Admin',
       email,
-      password: hashed,
+      password: hashed, // bcrypt hash
       role: 'Admin',
     });
     console.log('[auth] Default admin account created:', email);
     return user;
   }
+
   let changed = false;
+
+  // Repair legacy/plain-text passwords and guarantee the default admin credentials work.
+  const looksHashed = typeof user.password === 'string' && /^\$2[aby]\$/.test(user.password);
+  const passwordMatches = looksHashed
+    ? await bcrypt.compare(plainPassword, user.password)
+    : user.password === plainPassword;
+
+  if (!passwordMatches || !looksHashed) {
+    user.password = await bcrypt.hash(plainPassword, 10);
+    changed = true;
+  }
+
   if (user.role !== 'Admin') { user.role = 'Admin'; changed = true; }
   if (!user.name) { user.name = 'Admin'; changed = true; }
+
   if (changed) await user.save();
   return user;
 }

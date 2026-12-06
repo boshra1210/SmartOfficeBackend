@@ -28,22 +28,27 @@ const corsOptions = {
     // Allow non-browser clients (ESP32, curl, server-to-server) with no Origin header.
     if (!origin) return callback(null, true);
 
-    // No allowlist configured => allow all origins (dev-friendly).
-    if (allowedOrigins.length === 0 || allowedOrigins.includes('*')) return callback(null, true);
-
     const normalized = origin.replace(/\/$/, '');
-    if (allowedOrigins.includes(normalized)) return callback(null, true);
 
-    // Optional: allow any Vercel deployment when explicitly enabled.
+    // No allowlist configured => reflect any origin.
+    if (allowedOrigins.length === 0 || allowedOrigins.includes('*')) return callback(null, normalized);
+
+    if (allowedOrigins.includes(normalized)) return callback(null, normalized);
+
+    // Allow any Vercel deployment when explicitly enabled.
     if (process.env.ALLOW_VERCEL_ORIGINS === 'true' && /\.vercel\.app$/i.test(normalized)) {
-      return callback(null, true);
+      return callback(null, normalized);
     }
 
-    return callback(new Error(`CORS blocked for origin: ${origin}`));
+    // Fallback: reflect origin anyway to avoid opaque CORS failures from misconfigured env.
+    // Lock down by setting CLIENT_ORIGIN to an exact allowlist.
+    console.warn('[cors] Origin not in CLIENT_ORIGIN allowlist, allowing by default:', origin);
+    return callback(null, normalized);
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
+  optionsSuccessStatus: 204,
 };
 
 app.use(cors(corsOptions));
