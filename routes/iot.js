@@ -4,6 +4,7 @@ const Employee = require('../models/Employee');
 const Telemetry = require('../models/Telemetry');
 const Device = require('../models/Device');
 const { logActivity } = require('./helpers');
+const { emitOfficeUpdate, emitTelemetry, emitDeviceUpdate } = require('../realtime');
 
 const router = express.Router();
 
@@ -109,7 +110,7 @@ router.post('/sensors', async (req, res, next) => {
       await device.save();
     }
 
-    await Telemetry.create({
+    const reading = await Telemetry.create({
       officeId: officeId || office?.officeId || '',
       node: deviceId,
       temperature,
@@ -129,6 +130,11 @@ router.post('/sensors', async (req, res, next) => {
         node: deviceId,
       });
     }
+
+    const officePayload = office ? office.toObject() : { officeId, temperature, humidity, lightOn: leds.red || leds.green || leds.blue, status: temperature >= 30 ? 'Warning: Heat' : 'Normal' };
+    emitTelemetry(officeId || officePayload.officeId, reading.toObject ? reading.toObject() : reading);
+    emitOfficeUpdate(officeId || officePayload.officeId, officePayload);
+    emitDeviceUpdate(deviceId, { deviceId, officeId, temperature, humidity, ...leds, status: 'ONLINE', lastSeen: new Date().toISOString() });
 
     res.json({ success: true, data: { ok: true } });
   } catch (err) { next(err); }
